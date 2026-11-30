@@ -2,7 +2,25 @@ use std::collections::HashSet;
 
 use crate::{Error, Result};
 
-pub const DEFAULT_LABELS: &str = "asdfghjklqwertyuiopzxcvbnm";
+pub const DEFAULT_LABELS: &str = "sfnjklhodweimbuyvrgtaqpcxz/SFNJKLHODWEIMBUYVRGTAQPCXZ?";
+pub const DEFAULT_SAFE_LABELS: &str = "sfnut/SFNLHMUGTZ?";
+
+pub fn should_autojump(target_count: usize, labels: &str, safe_labels: &str) -> bool {
+    if target_count == 0 {
+        return false;
+    }
+    if labels.is_empty() && safe_labels.is_empty() {
+        return true;
+    }
+    if safe_labels.is_empty() {
+        return false;
+    }
+    let safe_count = safe_labels
+        .chars()
+        .filter(|character| !character.is_control())
+        .count();
+    labels.is_empty() || target_count - 1 <= safe_count
+}
 
 pub fn generate_labels(count: usize, alphabet: &str) -> Result<Vec<String>> {
     if count == 0 {
@@ -94,13 +112,39 @@ mod tests {
     }
 
     #[test]
+    fn copies_the_leap_default_label_sets() {
+        assert_eq!(DEFAULT_LABELS.chars().count(), 54);
+        assert_eq!(DEFAULT_SAFE_LABELS.chars().count(), 17);
+        assert!(DEFAULT_LABELS.contains('/'));
+        assert!(DEFAULT_LABELS.contains('?'));
+        assert!(DEFAULT_LABELS.contains('S'));
+        assert!(DEFAULT_LABELS.contains('Z'));
+        assert!(
+            DEFAULT_SAFE_LABELS
+                .chars()
+                .all(|label| DEFAULT_LABELS.contains(label))
+        );
+    }
+
+    #[test]
+    fn autojump_depends_on_the_remaining_safe_label_capacity() {
+        assert!(should_autojump(1, DEFAULT_LABELS, DEFAULT_SAFE_LABELS));
+        assert!(should_autojump(18, DEFAULT_LABELS, DEFAULT_SAFE_LABELS));
+        assert!(!should_autojump(19, DEFAULT_LABELS, DEFAULT_SAFE_LABELS));
+        assert!(!should_autojump(0, DEFAULT_LABELS, DEFAULT_SAFE_LABELS));
+        assert!(!should_autojump(1, DEFAULT_LABELS, ""));
+        assert!(should_autojump(100, "", DEFAULT_SAFE_LABELS));
+        assert!(should_autojump(2, "", ""));
+    }
+
+    #[test]
     fn generates_boundaries_and_preserves_home_row_priority() {
         for base in 2..=8 {
             let alphabet = &DEFAULT_LABELS[..base];
             for count in [1, base - 1, base, base + 1, base * base, base * base + 1] {
                 let labels = generate_labels(count, alphabet).unwrap();
                 assert_prefix_free(&labels, count);
-                assert!(labels[0].starts_with('a'));
+                assert!(labels[0].starts_with(alphabet.chars().next().unwrap()));
             }
         }
     }

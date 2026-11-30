@@ -18,7 +18,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::{
     Error, Result,
-    labels::generate_labels,
+    labels::{generate_labels, should_autojump},
     screen::{Line, Point, Position, Screen},
     search::{
         CaseMode, Match, PairMatch, Query, find_matches, find_pair_matches, group_pair_matches,
@@ -30,6 +30,7 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct UiOptions {
     pub labels: String,
+    pub safe_labels: String,
     pub case_mode: CaseMode,
     pub label_style: Style,
     pub match_style: Style,
@@ -52,6 +53,7 @@ impl TryFrom<TmuxOptions> for UiOptions {
         };
         Ok(Self {
             labels: options.labels,
+            safe_labels: options.safe_labels,
             case_mode,
             label_style: Style::parse(&options.label_style)?,
             match_style: Style::parse(&options.match_style)?,
@@ -196,14 +198,44 @@ struct Frame<'a> {
     clear: bool,
 }
 
-fn preview_labels(matches: Vec<PairMatch>, alphabet: &str) -> Result<Vec<LabeledMatch>> {
+struct LabelStrategy<'a> {
+    autojump: bool,
+    alphabet: &'a str,
+    skip: usize,
+}
+
+fn label_strategy<'a>(
+    target_count: usize,
+    labels: &'a str,
+    safe_labels: &'a str,
+) -> LabelStrategy<'a> {
+    let autojump = should_autojump(target_count, labels, safe_labels);
+    let alphabet = if autojump && !safe_labels.is_empty() {
+        safe_labels
+    } else {
+        labels
+    };
+    LabelStrategy {
+        autojump,
+        alphabet,
+        skip: usize::from(autojump),
+    }
+}
+
+fn preview_labels(
+    matches: Vec<PairMatch>,
+    alphabet: &str,
+    safe_alphabet: &str,
+) -> Result<Vec<LabeledMatch>> {
     let mut labels = Vec::new();
     for (_, group) in group_pair_matches(matches) {
-        let group_labels = generate_labels(group.len().saturating_sub(1), alphabet)?;
+        let strategy = label_strategy(group.len(), alphabet, safe_alphabet);
+        let group_labels =
+            generate_labels(group.len().saturating_sub(strategy.skip), strategy.alphabet)?;
         labels.extend(
             group
                 .into_iter()
-                .skip(1)
+                .skip(strategy.skip)
                 .zip(group_labels)
                 .filter(|(matched, _)| matched.previewable)
                 .map(|(matched, label)| LabeledMatch {
@@ -215,15 +247,24 @@ fn preview_labels(matches: Vec<PairMatch>, alphabet: &str) -> Result<Vec<Labeled
     Ok(labels)
 }
 
-fn selection_labels(matches: &[Match], alphabet: &str) -> Result<Vec<LabeledMatch>> {
-    let labels = generate_labels(matches.len().saturating_sub(1), alphabet)?;
-    Ok(matches
+fn selection_labels(
+    matches: &[Match],
+    alphabet: &str,
+    safe_alphabet: &str,
+) -> Result<(Vec<LabeledMatch>, bool)> {
+    let strategy = label_strategy(matches.len(), alphabet, safe_alphabet);
+    let labels = generate_labels(
+        matches.len().saturating_sub(strategy.skip),
+        strategy.alphabet,
+    )?;
+    let labeled = matches
         .iter()
-        .skip(1)
+        .skip(strategy.skip)
         .cloned()
         .zip(labels)
         .map(|(matched, label)| LabeledMatch { matched, label })
-        .collect())
+        .collect();
+    Ok((labeled, strategy.autojump))
 }
 
 fn cursor_position(screen: &Screen, cursor: Point) -> Position {
@@ -275,7 +316,7 @@ pub fn run(
                     return Ok(None);
                 }
                 sort_pairs_by_cursor(&mut matches, cursor, screen.width);
-                preview_labels(matches, &options.labels)?
+                preview_labels(matches, &options.labels, &options.safe_labels)?
             };
             draw(
                 screen,
@@ -328,12 +369,15 @@ pub fn run(
             )?;
             return Ok(None);
         }
-        if matches.len() == 1 {
+        sort_by_cursor(&mut matches, cursor, screen.width);
+        let (labeled, autojump) =
+            selection_labels(&matches, &options.labels, &options.safe_labels)?;
+        if autojump && matches.len() == 1 {
             return Ok(Some(matches[0].position));
         }
-        sort_by_cursor(&mut matches, cursor, screen.width);
-        let labeled = selection_labels(&matches, &options.labels)?;
-        on_autojump(matches[0].position)?;
+        if autojump {
+            on_autojump(matches[0].position)?;
+        }
         let mut typed = String::new();
 
         loop {
@@ -358,12 +402,16 @@ pub fn run(
             clear = false;
             match read()? {
                 Event::Key(event) if is_cancel(&event) => {
-                    on_autojump(original_position)?;
+                    if autojump {
+                        on_autojump(original_position)?;
+                    }
                     return Ok(None);
                 }
                 Event::Key(event) if is_press(&event) => match event.code {
                     KeyCode::Backspace if typed.is_empty() => {
-                        on_autojump(original_position)?;
+                        if autojump {
+                            on_autojump(original_position)?;
+                        }
                         query = query.graphemes(true).take(SEARCH_LENGTH - 1).collect();
                         continue 'search;
                     }
@@ -587,7 +635,7 @@ mod tests {
         let screen = Screen::from_capture(text, 80, 1);
         let mut matches = find_pair_matches(&screen, &Query::new(query).unwrap(), CaseMode::Smart);
         sort_pairs_by_cursor(&mut matches, Point::default(), screen.width);
-        preview_labels(matches, "abc").unwrap()
+        preview_labels(matches, "abc", "abc").unwrap()
     }
 
     #[test]
@@ -611,15 +659,52 @@ mod tests {
         let screen = Screen::from_capture("dt draw_line width dt", 80, 1);
         let mut matches = find_matches(&screen, &Query::new("dt").unwrap(), CaseMode::Smart);
         sort_by_cursor(&mut matches, Point::default(), screen.width);
-        let labels = selection_labels(&matches, "abc").unwrap();
+        let (labels, autojump) = selection_labels(&matches, "abc", "abc").unwrap();
 
         assert_eq!(matches.len(), 3);
+        assert!(autojump);
         assert_eq!(matches[0].position.column, 0);
         let positions: Vec<(usize, &str)> = labels
             .iter()
             .map(|candidate| (candidate.matched.position.column, candidate.label.as_str()))
             .collect();
         assert_eq!(positions, [(15, "a"), (19, "b")]);
+    }
+
+    #[test]
+    fn autojump_uses_safe_labels_for_the_remaining_targets() {
+        let screen = Screen::from_capture("dt dt dt", 80, 1);
+        let matches = find_matches(&screen, &Query::new("dt").unwrap(), CaseMode::Smart);
+        let (labels, autojump) = selection_labels(
+            &matches,
+            crate::labels::DEFAULT_LABELS,
+            crate::labels::DEFAULT_SAFE_LABELS,
+        )
+        .unwrap();
+
+        assert!(autojump);
+        assert_eq!(labels.len(), 2);
+        assert_eq!(labels[0].label, "s");
+        assert_eq!(labels[1].label, "f");
+    }
+
+    #[test]
+    fn exceeding_safe_capacity_labels_all_targets_without_autojump() {
+        let text = "dt ".repeat(19);
+        let screen = Screen::from_capture(&text, 80, 1);
+        let matches = find_matches(&screen, &Query::new("dt").unwrap(), CaseMode::Smart);
+        let (labels, autojump) = selection_labels(
+            &matches,
+            crate::labels::DEFAULT_LABELS,
+            crate::labels::DEFAULT_SAFE_LABELS,
+        )
+        .unwrap();
+
+        assert!(!autojump);
+        assert_eq!(labels.len(), 19);
+        assert_eq!(labels[0].matched.position.column, 0);
+        assert_eq!(labels[0].label, "s");
+        assert_eq!(labels[1].label, "f");
     }
 
     #[test]
@@ -642,6 +727,7 @@ mod tests {
         let screen = Screen::from_capture("alpha\n", 20, 2);
         let options = UiOptions {
             labels: String::new(),
+            safe_labels: String::new(),
             case_mode: CaseMode::Smart,
             label_style: Style::default(),
             match_style: Style::default(),

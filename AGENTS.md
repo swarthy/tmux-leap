@@ -12,10 +12,10 @@ The minimum supported tmux version is 3.2. Do not add cross-pane jumps, or other
 - Start searches only from copy mode through the `s` binding in `copy-mode-vi` and `copy-mode`.
 - Search only the visible area of the active pane and preserve its scroll position.
 - After the first grapheme, find potential pairs and show a selective preview. Hide targets inside ordinary words using the standard leap.nvim filter.
-- Group preview targets by their second grapheme. Assign labels independently within each group, leaving the first target unlabeled for autojump.
+- Group preview targets by their second grapheme. Choose labels independently within each group. With autojump, leave the first target unlabeled and use `safe_labels` for the rest; without autojump, label every target with the full `labels` set.
 - During the first phase, every subsequent character is the second search character, even when it matches a displayed label.
-- Remove the preview filter once the query is complete. Select a single match automatically; with multiple matches, autojump to the target closest to the cursor and label the rest.
-- `Enter` accepts the autojump. `Backspace` returns to the previous phase. `Esc` and `Ctrl-C` cancel the operation and restore the original cursor, including cancellation after an autojump.
+- Remove the preview filter once the query is complete. Autojump to the closest target only when the remaining targets fit `safe_labels`, or when the full label set is empty. An empty safe set disables autojump. With the defaults, a single match is selected automatically.
+- `Enter` accepts the closest match with or without an autojump. `Backspace` returns to the previous phase. `Esc` and `Ctrl-C` cancel the operation and restore the original cursor, including cancellation after an autojump.
 - Preserve smart case: a lowercase query is case-insensitive, while a query containing an uppercase character is case-sensitive. Explicit `sensitive` and `insensitive` modes take precedence.
 - Operate on Unicode graphemes rather than bytes or individual code points. Support combining characters, CJK, emoji, and terminal cell widths.
 - Use ANSI/SGR sequences to render the pane's original colors, but exclude them from search text and position calculations.
@@ -23,7 +23,7 @@ The minimum supported tmux version is 3.2. Do not add cross-pane jumps, or other
 ## Project Structure
 
 - `src/search.rs` - queries, matches, smart case, preview filtering, target grouping, and sorting.
-- `src/labels.rs` - prefix-free labels with home-row priority.
+- `src/labels.rs` - leap.nvim-compatible default label sets, the autojump threshold, and prefix-free label generation.
 - `src/screen.rs` - lines, graphemes, ANSI styles, and screen coordinates.
 - `src/cursor.rs` - cursor movement commands and tmux 3.2 compatibility.
 - `src/tmux.rs` - safe tmux CLI calls, pane snapshots, and options.

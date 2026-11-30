@@ -223,9 +223,26 @@ fn autojumps_to_the_first_match_and_labels_the_remaining_targets() {
     session.send("tq");
     session.wait_for_cursor(6, 2);
 
-    session.send("a");
+    session.send("s");
     session.wait_for_cursor(7, 1);
     assert_eq!(session.server.text_under_cursor(&session.pane), "tq two");
+    session.assert_single_pane();
+}
+
+#[test]
+fn exceeding_safe_label_capacity_disables_autojump() {
+    let content = "tq tq tq\n".repeat(7);
+    let mut session = AttachedSession::spawn(&content, "tq tq tq");
+    session.server.copy_mode(&session.pane);
+    let initial_cursor = session.cursor();
+    session.start_search("s");
+    session.send("tq");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(session.cursor(), initial_cursor);
+
+    session.send("s");
+    session.wait_for_cursor(0, 6);
+    assert_eq!(session.server.text_under_cursor(&session.pane), "tq tq tq");
     session.assert_single_pane();
 }
 
@@ -244,7 +261,7 @@ fn backspace_restores_the_autojump_and_returns_to_preview() {
     session.clear_output();
     session.send("\u{7f}");
     session.wait_for_cursor(initial_cursor.0, initial_cursor.1);
-    session.wait_for_output("\u{1b}[1ms");
+    session.wait_for_output("\u{1b}[1mf");
     session.send("r");
     session.wait_for_cursor(0, 1);
     assert_eq!(
@@ -255,15 +272,15 @@ fn backspace_restores_the_autojump_and_returns_to_preview() {
 
 #[test]
 fn first_phase_label_key_is_the_second_search_character() {
-    let mut session = AttachedSession::spawn("dr zero dr one\nda target\nlast line\n", "last line");
+    let mut session = AttachedSession::spawn("dr zero dr one\nds target\nlast line\n", "last line");
     session.server.copy_mode(&session.pane);
     session.start_search("s");
     session.send("d");
     thread::sleep(Duration::from_millis(100));
-    session.send("a");
+    session.send("s");
 
     session.wait_for_cursor(0, 1);
-    assert_eq!(session.server.text_under_cursor(&session.pane), "da target");
+    assert_eq!(session.server.text_under_cursor(&session.pane), "ds target");
     session.assert_single_pane();
 }
 

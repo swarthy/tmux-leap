@@ -1,6 +1,6 @@
 # tmux-leap
 
-Leap-like navigation for tmux copy mode. Search the visible pane with two Unicode graphemes, select a label, and continue using the usual copy-mode keys.
+Navigation inspired by [leap.nvim](https://codeberg.org/andyg/leap.nvim) for tmux copy mode. Search the visible pane with two Unicode graphemes, select a label, and continue using the usual copy-mode keys.
 
 The original application and pane are left running. A borderless tmux popup shows a temporary text snapshot and the labels.
 
@@ -48,11 +48,11 @@ Enter copy mode and use:
 
 - `s`, then two graphemes, to search in both directions;
 - a displayed label to jump to its match;
-- `Enter` to accept the first match after an automatic jump;
+- `Enter` to accept the closest match;
 - `Backspace` to correct the search or label;
 - `Esc` or `Ctrl-C` to cancel without moving the cursor.
 
-After the first grapheme, previews appear only at line and delimiter boundaries, as in leap.nvim. Preview labels are not selectable yet: the next grapheme always completes the search. A single exact match is selected automatically. With multiple exact matches, the closest one is selected immediately and labels are assigned to the rest. `Backspace`, `Esc` and `Ctrl-C` restore the original cursor position after such an automatic jump.
+After the first grapheme, previews appear only at line and delimiter boundaries, as in leap.nvim. Preview labels are not selectable yet: the next grapheme always completes the search. When the remaining targets fit the safe label set (17 labels by default), the closest target is selected immediately and the rest use safe labels. Otherwise there is no automatic jump and every target, including the closest one, uses the full label set. With the default settings, a single exact match is therefore selected automatically. `Backspace`, `Esc` and `Ctrl-C` restore the original cursor position after an automatic jump.
 
 After a jump the pane stays in copy mode, so keys such as `v`, `y` and the normal movement keys continue to work. Searches cover only the visible contents of the active pane and preserve its scroll position.
 
@@ -63,12 +63,15 @@ Lowercase searches ignore case by default. A search containing an uppercase char
 Set options before loading the plugin:
 
 ```tmux
-set -g @tmux-leap-labels 'asdfghjklqwertyuiopzxcvbnm'
+set -g @tmux-leap-labels 'sfnjklhodweimbuyvrgtaqpcxz/SFNJKLHODWEIMBUYVRGTAQPCXZ?'
+set -g @tmux-leap-safe-labels 'sfnut/SFNLHMUGTZ?'
 set -g @tmux-leap-case 'smart'
 set -g @tmux-leap-label-style 'fg=black,bg=yellow,bold'
 set -g @tmux-leap-match-style 'fg=black,bg=cyan'
 set -g @tmux-leap-status-style 'fg=yellow'
 ```
+
+`@tmux-leap-safe-labels` is used after an automatic jump; `@tmux-leap-labels` is used when the remaining targets exceed the safe set. Setting the safe set to empty disables automatic jumps, while setting the full set to empty forces them. Both default sets and their order match leap.nvim.
 
 `@tmux-leap-case` accepts `smart`, `sensitive` and `insensitive`. Styles support `fg=...`, `bg=...`, `bold`, named terminal colors, `colour0` through `colour255`, and `#RRGGBB`.
 

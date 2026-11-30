@@ -19,6 +19,7 @@ pub struct Snapshot {
 #[derive(Clone, Debug)]
 pub struct TmuxOptions {
     pub labels: String,
+    pub safe_labels: String,
     pub case_mode: String,
     pub label_style: String,
     pub match_style: String,
@@ -161,6 +162,7 @@ impl Tmux {
         };
         Ok(TmuxOptions {
             labels: option("@tmux-leap-labels", crate::labels::DEFAULT_LABELS),
+            safe_labels: option("@tmux-leap-safe-labels", crate::labels::DEFAULT_SAFE_LABELS),
             case_mode: option("@tmux-leap-case", "smart"),
             label_style: option("@tmux-leap-label-style", "fg=black,bg=yellow,bold"),
             match_style: option("@tmux-leap-match-style", "fg=black,bg=cyan"),
