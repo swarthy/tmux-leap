@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Leap-like navigation for tmux copy mode"
 repository = "https://github.com/swarthy/tmux-leap"
+license = "MIT"
 
 [dependencies]
 crossterm = "0.29.0"

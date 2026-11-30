@@ -93,3 +93,7 @@ cargo build --release --locked
 ```
 
 Unit tests cover search, labels, terminal cells and cursor commands. Integration tests use isolated tmux servers; interactive tests attach real tmux clients through PTYs. Set `TMUX_BIN` to test another tmux executable. Tests never use the user's default tmux server or an external clipboard.
+
+## License
+
+tmux-leap is available under the [MIT License](LICENSE).
