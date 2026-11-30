@@ -195,6 +195,7 @@ struct Frame<'a> {
     labels: &'a [LabeledMatch],
     typed: &'a str,
     message: Option<&'a str>,
+    cursor: Option<Point>,
     clear: bool,
 }
 
@@ -395,6 +396,10 @@ pub fn run(
                     labels: &visible,
                     typed: &typed,
                     message,
+                    cursor: autojump.then_some(Point {
+                        x: matches[0].position.x,
+                        y: matches[0].position.y,
+                    }),
                     clear,
                 },
                 options,
@@ -498,6 +503,7 @@ fn draw_to(
         labels,
         typed,
         message,
+        cursor,
         clear,
     } = frame;
     writer.sync_update(|writer| -> Result<()> {
@@ -567,6 +573,13 @@ fn draw_to(
             draw_status(writer, &prompt, viewport, options.status_style)?;
         }
         queue!(writer, ResetColor, SetAttribute(Attribute::Reset))?;
+        if let Some(cursor) =
+            cursor.filter(|cursor| cursor.x < viewport_width && cursor.y < viewport_height)
+        {
+            queue!(writer, MoveTo(cursor.x, cursor.y), Show)?;
+        } else {
+            queue!(writer, Hide)?;
+        }
         Ok(())
     })?
 }
@@ -759,6 +772,34 @@ mod tests {
         assert!(!redraw.contains("\u{1b}[2J"));
         assert!(redraw.contains("\u{1b}[?2026h"));
         assert!(redraw.contains("\u{1b}[?2026l"));
+    }
+
+    #[test]
+    fn draws_the_autojump_cursor_inside_the_popup() {
+        let screen = Screen::from_capture("alpha\nbeta\n", 20, 2);
+        let options = UiOptions {
+            labels: String::new(),
+            safe_labels: String::new(),
+            case_mode: CaseMode::Smart,
+            label_style: Style::default(),
+            match_style: Style::default(),
+            status_style: Style::default(),
+        };
+        let mut output = Vec::new();
+        draw_to(
+            &mut output,
+            &screen,
+            (20, 2),
+            Frame {
+                cursor: Some(Point { x: 3, y: 1 }),
+                ..Default::default()
+            },
+            &options,
+        )
+        .unwrap();
+        let output = String::from_utf8(output).unwrap();
+
+        assert!(output.contains("\u{1b}[2;4H\u{1b}[?25h"));
     }
 
     #[test]

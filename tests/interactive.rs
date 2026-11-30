@@ -222,6 +222,7 @@ fn autojumps_to_the_first_match_and_labels_the_remaining_targets() {
     session.start_search("s");
     session.send("tq");
     session.wait_for_cursor(6, 2);
+    session.wait_for_output("\u{1b}[3;7H\u{1b}[?12l\u{1b}[?25h");
 
     session.send("s");
     session.wait_for_cursor(7, 1);

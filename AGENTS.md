@@ -15,7 +15,7 @@ The minimum supported tmux version is 3.2. Do not add cross-pane jumps, or other
 - Group preview targets by their second grapheme. Choose labels independently within each group. With autojump, leave the first target unlabeled and use `safe_labels` for the rest; without autojump, label every target with the full `labels` set.
 - During the first phase, every subsequent character is the second search character, even when it matches a displayed label.
 - Remove the preview filter once the query is complete. Autojump to the closest target only when the remaining targets fit `safe_labels`, or when the full label set is empty. An empty safe set disables autojump. With the defaults, a single match is selected automatically.
-- `Enter` accepts the closest match with or without an autojump. `Backspace` returns to the previous phase. `Esc` and `Ctrl-C` cancel the operation and restore the original cursor, including cancellation after an autojump.
+- `Enter` accepts the closest match with or without an autojump. Show the popup cursor at the autojump target while labels remain available, and hide it in other phases. `Backspace` returns to the previous phase. `Esc` and `Ctrl-C` cancel the operation and restore the original cursor, including cancellation after an autojump.
 - Preserve smart case: a lowercase query is case-insensitive, while a query containing an uppercase character is case-sensitive. Explicit `sensitive` and `insensitive` modes take precedence.
 - Operate on Unicode graphemes rather than bytes or individual code points. Support combining characters, CJK, emoji, and terminal cell widths.
 - Use ANSI/SGR sequences to render the pane's original colors, but exclude them from search text and position calculations.

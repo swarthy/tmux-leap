@@ -52,7 +52,7 @@ Enter copy mode and use:
 - `Backspace` to correct the search or label;
 - `Esc` or `Ctrl-C` to cancel without moving the cursor.
 
-After the first grapheme, previews appear only at line and delimiter boundaries, as in leap.nvim. Preview labels are not selectable yet: the next grapheme always completes the search. When the remaining targets fit the safe label set (17 labels by default), the closest target is selected immediately and the rest use safe labels. Otherwise there is no automatic jump and every target, including the closest one, uses the full label set. With the default settings, a single exact match is therefore selected automatically. `Backspace`, `Esc` and `Ctrl-C` restore the original cursor position after an automatic jump.
+After the first grapheme, previews appear only at line and delimiter boundaries, as in leap.nvim. Preview labels are not selectable yet: the next grapheme always completes the search. When the remaining targets fit the safe label set (17 labels by default), the closest target is selected immediately and the rest use safe labels. Otherwise there is no automatic jump and every target, including the closest one, uses the full label set. With the default settings, a single exact match is therefore selected automatically. The popup cursor marks the automatic jump target while the remaining labels stay available. `Backspace`, `Esc` and `Ctrl-C` restore the original cursor position after an automatic jump.
 
 After a jump the pane stays in copy mode, so keys such as `v`, `y` and the normal movement keys continue to work. Searches cover only the visible contents of the active pane and preserve its scroll position.
 
