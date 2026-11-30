@@ -1,6 +1,6 @@
 [package]
 name = "tmux-leap"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Leap-like navigation for tmux copy mode"
 repository = "https://github.com/swarthy/tmux-leap"
