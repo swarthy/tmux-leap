@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '23 3 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Install tmux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tmux
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+
+  tmux-matrix:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        tmux-version: ['3.2', '3.8']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential libevent-dev libncurses-dev pkg-config curl
+      - uses: actions/cache@v4
+        id: tmux-cache
+        with:
+          path: /tmp/tmux-leap-tmux-${{ matrix.tmux-version }}
+          key: tmux-${{ runner.os }}-${{ matrix.tmux-version }}-v1
+      - name: Build tmux ${{ matrix.tmux-version }}
+        if: steps.tmux-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL "https://github.com/tmux/tmux/releases/download/${{ matrix.tmux-version }}/tmux-${{ matrix.tmux-version }}.tar.gz" -o /tmp/tmux.tar.gz
+          tar -xzf /tmp/tmux.tar.gz -C /tmp
+          cd "/tmp/tmux-${{ matrix.tmux-version }}"
+          ./configure --prefix="/tmp/tmux-leap-tmux-${{ matrix.tmux-version }}"
+          make -j2
+          make install
+      - name: Test with tmux ${{ matrix.tmux-version }}
+        env:
+          TMUX_BIN: /tmp/tmux-leap-tmux-${{ matrix.tmux-version }}/bin/tmux
+        run: cargo test --locked
