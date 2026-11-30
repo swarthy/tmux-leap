@@ -1,5 +1,7 @@
 use std::process::Command;
 
+use crossterm::event::{KeyCode, KeyEvent};
+
 use crate::{
     Error, Result,
     cursor::{legacy_cursor_steps, movement_commands},
@@ -168,6 +170,28 @@ impl Tmux {
             match_style: option("@tmux-leap-match-style", "fg=black,bg=cyan"),
             status_style: option("@tmux-leap-status-style", "fg=yellow"),
         })
+    }
+
+    pub fn send_key(&self, pane_id: &str, key: KeyEvent) -> Result<()> {
+        let (literal, key) = match key.code {
+            KeyCode::Char(character) => (true, character.to_string()),
+            KeyCode::Up => (false, "Up".to_owned()),
+            KeyCode::Down => (false, "Down".to_owned()),
+            KeyCode::Left => (false, "Left".to_owned()),
+            KeyCode::Right => (false, "Right".to_owned()),
+            KeyCode::Home => (false, "Home".to_owned()),
+            KeyCode::End => (false, "End".to_owned()),
+            KeyCode::PageUp => (false, "PageUp".to_owned()),
+            KeyCode::PageDown => (false, "PageDown".to_owned()),
+            _ => return Err(Error::new("unsupported forwarded key")),
+        };
+        let mut arguments = vec!["send-keys"];
+        if literal {
+            arguments.push("-l");
+        }
+        arguments.extend(["-t", pane_id, "--", &key]);
+        self.run(&arguments)?;
+        Ok(())
     }
 
     pub fn move_to(&self, snapshot: &Snapshot, position: Position) -> Result<()> {

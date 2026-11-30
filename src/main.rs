@@ -45,8 +45,11 @@ fn run() -> Result<()> {
             tmux.move_to(&snapshot, position)
         })?
     };
-    if let Some(position) = selection {
-        tmux.move_to(&snapshot, position)?;
+    if let Some(selection) = selection {
+        tmux.move_to(&snapshot, selection.position)?;
+        if let Some(key) = selection.next_key {
+            tmux.send_key(&snapshot.pane_id, key)?;
+        }
     }
     Ok(())
 }

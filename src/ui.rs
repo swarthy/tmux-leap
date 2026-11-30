@@ -283,12 +283,34 @@ fn cursor_position(screen: &Screen, cursor: Point) -> Position {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct Selection {
+    pub position: Position,
+    pub next_key: Option<KeyEvent>,
+}
+
+impl Selection {
+    fn new(position: Position) -> Self {
+        Self {
+            position,
+            next_key: None,
+        }
+    }
+
+    fn with_next_key(position: Position, key: KeyEvent) -> Self {
+        Self {
+            position,
+            next_key: Some(key),
+        }
+    }
+}
+
 pub fn run(
     screen: &Screen,
     cursor: Point,
     options: &UiOptions,
     mut on_autojump: impl FnMut(Position) -> Result<()>,
-) -> Result<Option<Position>> {
+) -> Result<Option<Selection>> {
     const SEARCH_LENGTH: usize = 2;
     let original_position = cursor_position(screen, cursor);
     let mut viewport = terminal::size()?;
@@ -374,7 +396,7 @@ pub fn run(
         let (labeled, autojump) =
             selection_labels(&matches, &options.labels, &options.safe_labels)?;
         if autojump && matches.len() == 1 {
-            return Ok(Some(matches[0].position));
+            return Ok(Some(Selection::new(matches[0].position)));
         }
         if autojump {
             on_autojump(matches[0].position)?;
@@ -424,16 +446,38 @@ pub fn run(
                         typed.pop();
                     }
                     KeyCode::Enter => {
-                        return Ok(Some(matches[0].position));
+                        return Ok(Some(Selection::new(matches[0].position)));
+                    }
+                    KeyCode::Up
+                    | KeyCode::Down
+                    | KeyCode::Left
+                    | KeyCode::Right
+                    | KeyCode::Home
+                    | KeyCode::End
+                    | KeyCode::PageUp
+                    | KeyCode::PageDown
+                        if autojump && typed.is_empty() =>
+                    {
+                        return Ok(Some(Selection::with_next_key(matches[0].position, event)));
                     }
                     KeyCode::Char(character)
                         if !event.modifiers.contains(KeyModifiers::CONTROL) =>
                     {
+                        let was_empty = typed.is_empty();
                         typed.push(character);
                         if let Some(selected) =
                             visible.iter().find(|candidate| candidate.label == typed)
                         {
-                            return Ok(Some(selected.matched.position));
+                            return Ok(Some(Selection::new(selected.matched.position)));
+                        }
+                        if autojump
+                            && was_empty
+                            && !event.modifiers.contains(KeyModifiers::ALT)
+                            && !visible
+                                .iter()
+                                .any(|candidate| candidate.label.starts_with(&typed))
+                        {
+                            return Ok(Some(Selection::with_next_key(matches[0].position, event)));
                         }
                     }
                     _ => {}
@@ -448,7 +492,7 @@ pub fn run(
                         if let Some(selected) =
                             visible.iter().find(|candidate| candidate.label == typed)
                         {
-                            return Ok(Some(selected.matched.position));
+                            return Ok(Some(Selection::new(selected.matched.position)));
                         }
                     }
                 }

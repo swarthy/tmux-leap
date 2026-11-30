@@ -382,6 +382,29 @@ fn escape_restores_the_original_cursor_after_autojump() {
 }
 
 #[test]
+fn autojump_forwards_a_non_label_key_and_continues_with_yank() {
+    let mut session =
+        AttachedSession::spawn("zero ze one\nlast ze target\nthird line\n", "third line");
+    session.server.copy_mode(&session.pane);
+    session.start_search("s");
+    session.send("ze");
+    session.wait_for_cursor(5, 1);
+
+    session.send("v");
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(session.cursor().3, 1);
+    session.send("y");
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while session.cursor().3 != 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(session.cursor().3, 0);
+    assert_eq!(session.server.run(&["show-buffer"]), "z");
+    session.assert_single_pane();
+}
+
+#[test]
 fn jump_then_existing_selection_and_yank_keys_work() {
     let mut session = AttachedSession::spawn("alpha beta\ngamma delta\nepsilon zeta\n", "zeta");
     session.server.copy_mode(&session.pane);
