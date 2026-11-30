@@ -48,10 +48,13 @@ Enter copy mode and use:
 
 - `s`, then two graphemes, to search in both directions;
 - a displayed label to jump to its match;
+- `Enter` to accept the first match after an automatic jump;
 - `Backspace` to correct the search or label;
 - `Esc` or `Ctrl-C` to cancel without moving the cursor.
 
-A single match is selected automatically. After a jump the pane stays in copy mode, so keys such as `v`, `y` and the normal movement keys continue to work. Searches cover only the visible contents of the active pane and preserve its scroll position.
+After the first grapheme, previews appear only at line and delimiter boundaries, as in leap.nvim. Preview labels are not selectable yet: the next grapheme always completes the search. A single exact match is selected automatically. With multiple exact matches, the closest one is selected immediately and labels are assigned to the rest. `Backspace`, `Esc` and `Ctrl-C` restore the original cursor position after such an automatic jump.
+
+After a jump the pane stays in copy mode, so keys such as `v`, `y` and the normal movement keys continue to work. Searches cover only the visible contents of the active pane and preserve its scroll position.
 
 Lowercase searches ignore case by default. A search containing an uppercase character is case-sensitive. Latin, Cyrillic, combining characters, CJK and emoji are supported.
 

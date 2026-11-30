@@ -213,7 +213,7 @@ fn jumps_automatically_in_both_directions_and_stays_in_copy_mode() {
 }
 
 #[test]
-fn two_character_search_filters_labels() {
+fn autojumps_to_the_first_match_and_labels_the_remaining_targets() {
     let mut session = AttachedSession::spawn(
         "zero tq one\nsecond tq two\nthird tq three\nlast line\n",
         "third tq three",
@@ -221,11 +221,49 @@ fn two_character_search_filters_labels() {
     session.server.copy_mode(&session.pane);
     session.start_search("s");
     session.send("tq");
-    thread::sleep(Duration::from_millis(200));
-    session.send("a");
     session.wait_for_cursor(6, 2);
 
-    assert_eq!(session.server.text_under_cursor(&session.pane), "tq three");
+    session.send("a");
+    session.wait_for_cursor(7, 1);
+    assert_eq!(session.server.text_under_cursor(&session.pane), "tq two");
+    session.assert_single_pane();
+}
+
+#[test]
+fn backspace_restores_the_autojump_and_returns_to_preview() {
+    let mut session = AttachedSession::spawn(
+        "zero dt one\ndraw_line width\nlast dt target\n",
+        "last dt target",
+    );
+    session.server.copy_mode(&session.pane);
+    let initial_cursor = session.cursor();
+    session.start_search("s");
+    session.send("dt");
+    session.wait_for_cursor(5, 2);
+
+    session.clear_output();
+    session.send("\u{7f}");
+    session.wait_for_cursor(initial_cursor.0, initial_cursor.1);
+    session.wait_for_output("\u{1b}[1ms");
+    session.send("r");
+    session.wait_for_cursor(0, 1);
+    assert_eq!(
+        session.server.text_under_cursor(&session.pane),
+        "draw_line width"
+    );
+}
+
+#[test]
+fn first_phase_label_key_is_the_second_search_character() {
+    let mut session = AttachedSession::spawn("dr zero dr one\nda target\nlast line\n", "last line");
+    session.server.copy_mode(&session.pane);
+    session.start_search("s");
+    session.send("d");
+    thread::sleep(Duration::from_millis(100));
+    session.send("a");
+
+    session.wait_for_cursor(0, 1);
+    assert_eq!(session.server.text_under_cursor(&session.pane), "da target");
     session.assert_single_pane();
 }
 
@@ -237,6 +275,20 @@ fn accepts_cyrillic_input() {
     session.send("я ");
     session.wait_for_cursor(5, 0);
     assert_eq!(session.server.text_under_cursor(&session.pane), "я строка");
+}
+
+#[test]
+fn preserves_pane_colors_in_popup_and_searches_plain_text() {
+    let mut session = AttachedSession::spawn("\u{1b}[31mred zeta\u{1b}[0m\n", "zeta");
+    session.server.copy_mode(&session.pane);
+    session.start_search("s");
+
+    let output = String::from_utf8_lossy(&session.output.lock().unwrap()).into_owned();
+    assert!(output.contains("\u{1b}[31m"), "terminal output: {output:?}");
+
+    session.send("ze");
+    session.wait_for_cursor(4, 0);
+    assert_eq!(session.server.text_under_cursor(&session.pane), "zeta");
 }
 
 fn place_cursor(session: &AttachedSession) {
@@ -289,6 +341,25 @@ fn ctrl_c_cancels_without_cursor_changes() {
     session.send("\u{3}");
     thread::sleep(Duration::from_millis(300));
     assert_eq!(session.cursor(), (2, 1, 0, 1));
+    session.assert_single_pane();
+}
+
+#[test]
+fn escape_restores_the_original_cursor_after_autojump() {
+    let mut session = AttachedSession::spawn(
+        "zero dt one\ndraw_line width\nlast dt target\n",
+        "last dt target",
+    );
+    session.server.copy_mode(&session.pane);
+    let initial_cursor = session.cursor();
+    session.start_search("s");
+    session.send("dt");
+    session.wait_for_cursor(5, 2);
+    session.send("\u{1b}");
+
+    session.wait_for_cursor(initial_cursor.0, initial_cursor.1);
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(session.cursor(), initial_cursor);
     session.assert_single_pane();
 }
 

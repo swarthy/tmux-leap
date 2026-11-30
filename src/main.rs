@@ -41,7 +41,9 @@ fn run() -> Result<()> {
     let options = UiOptions::try_from(tmux.options()?)?;
     let selection = {
         let _terminal = TerminalGuard::new()?;
-        ui::run(&snapshot.screen, snapshot.cursor, &options)?
+        ui::run(&snapshot.screen, snapshot.cursor, &options, |position| {
+            tmux.move_to(&snapshot, position)
+        })?
     };
     if let Some(position) = selection {
         tmux.move_to(&snapshot, position)?;

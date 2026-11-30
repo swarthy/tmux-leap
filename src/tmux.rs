@@ -129,6 +129,7 @@ impl Tmux {
         let capture = self.run(&[
             "capture-pane",
             "-p",
+            "-e",
             "-t",
             pane_id,
             "-S",

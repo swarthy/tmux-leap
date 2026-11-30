@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
@@ -20,6 +22,7 @@ pub struct Grapheme {
     pub text: String,
     pub x: u16,
     pub width: u16,
+    pub ansi: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -28,12 +31,44 @@ pub struct Line {
     pub graphemes: Vec<Grapheme>,
 }
 
+fn split_ansi(input: &str) -> (String, BTreeMap<usize, String>) {
+    let mut text = String::with_capacity(input.len());
+    let mut ansi = BTreeMap::<usize, String>::new();
+    let mut characters = input.chars().peekable();
+
+    while let Some(character) = characters.next() {
+        if character != '\u{1b}' {
+            text.push(character);
+            continue;
+        }
+        if characters.next_if(|character| *character == '[').is_none() {
+            continue;
+        }
+
+        let mut sequence = "\u{1b}[".to_owned();
+        let mut is_sgr = false;
+        for character in characters.by_ref() {
+            sequence.push(character);
+            if ('@'..='~').contains(&character) {
+                is_sgr = character == 'm';
+                break;
+            }
+        }
+        if is_sgr {
+            ansi.entry(text.len()).or_default().push_str(&sequence);
+        }
+    }
+
+    (text, ansi)
+}
+
 impl Line {
-    pub fn new(text: &str) -> Self {
+    pub fn new(input: &str) -> Self {
+        let (text, mut ansi) = split_ansi(input);
         let mut x = 0_u16;
         let graphemes = text
-            .graphemes(true)
-            .map(|grapheme| {
+            .grapheme_indices(true)
+            .map(|(index, grapheme)| {
                 let width = if grapheme == "\t" {
                     8 - (x % 8)
                 } else {
@@ -43,16 +78,14 @@ impl Line {
                     text: grapheme.to_owned(),
                     x,
                     width,
+                    ansi: ansi.remove(&index).unwrap_or_default(),
                 };
                 x = x.saturating_add(width);
                 result
             })
             .collect();
 
-        Self {
-            text: text.to_owned(),
-            graphemes,
-        }
+        Self { text, graphemes }
     }
 
     pub fn display_width(&self) -> u16 {
@@ -140,6 +173,20 @@ mod tests {
         let line = Line::new("a\tb");
         assert_eq!(line.rendered(), format!("a{}b", " ".repeat(7)));
         assert_eq!(line.graphemes[2].x, 8);
+    }
+
+    #[test]
+    fn preserves_sgr_styles_separately_from_text() {
+        let line = Line::new("\u{1b}[31mred\u{1b}[39m plain \u{1b}[1;38;2;1;2;3mrgb\u{1b}[0m");
+
+        assert_eq!(line.text, "red plain rgb");
+        assert_eq!(line.rendered(), "red plain rgb");
+        assert_eq!(line.graphemes[0].ansi, "\u{1b}[31m");
+        assert_eq!(line.graphemes[1].ansi, "");
+        assert_eq!(line.graphemes[3].ansi, "\u{1b}[39m");
+        assert_eq!(line.graphemes[10].ansi, "\u{1b}[1;38;2;1;2;3m");
+        assert_eq!(line.graphemes[10].x, 10);
+        assert_eq!(line.display_width(), 13);
     }
 
     #[test]

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::{
@@ -71,6 +73,66 @@ pub struct Match {
     pub width: u16,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PairMatch {
+    pub matched: Match,
+    pub group: String,
+    pub previewable: bool,
+}
+
+pub fn find_pair_matches(screen: &Screen, query: &Query, mode: CaseMode) -> Vec<PairMatch> {
+    if query.len() != 1 {
+        return Vec::new();
+    }
+    let sensitive = query.is_case_sensitive(mode);
+    find_matches(screen, query, mode)
+        .into_iter()
+        .filter_map(|mut matched| {
+            let line = &screen.lines[matched.position.row];
+            let first = &line.graphemes[matched.position.column];
+            let second = line.graphemes.get(matched.position.column + 1)?;
+            let previous = matched
+                .position
+                .column
+                .checked_sub(1)
+                .and_then(|column| line.graphemes.get(column));
+            let previewable = !first.text.chars().any(char::is_whitespace)
+                && (previous.is_none_or(|grapheme| is_delimiter(&grapheme.text))
+                    || is_delimiter(&first.text)
+                    || is_delimiter(&second.text));
+            matched.width = matched.width.saturating_add(second.width);
+            let group = if sensitive {
+                second.text.clone()
+            } else {
+                second.text.to_lowercase()
+            };
+            Some(PairMatch {
+                matched,
+                group,
+                previewable,
+            })
+        })
+        .collect()
+}
+
+fn is_delimiter(grapheme: &str) -> bool {
+    !grapheme.is_empty()
+        && grapheme
+            .chars()
+            .all(|character| character.is_ascii() && !character.is_ascii_alphabetic())
+}
+
+pub fn group_pair_matches(matches: Vec<PairMatch>) -> BTreeMap<String, Vec<PairMatch>> {
+    let mut groups = BTreeMap::<String, Vec<PairMatch>>::new();
+    for matched in matches {
+        groups
+            .entry(matched.group.clone())
+            .or_default()
+            .push(matched);
+    }
+    groups
+}
+
 pub fn find_matches(screen: &Screen, query: &Query, mode: CaseMode) -> Vec<Match> {
     let sensitive = query.is_case_sensitive(mode);
     let folded_query = query.folded();
@@ -113,15 +175,21 @@ pub fn find_matches(screen: &Screen, query: &Query, mode: CaseMode) -> Vec<Match
 }
 
 pub fn sort_by_cursor(matches: &mut [Match], cursor: Point, screen_width: u16) {
-    matches.sort_by_key(|matched| {
-        let horizontal = matched.position.x.abs_diff(cursor.x) as u32;
-        let vertical = matched.position.y.abs_diff(cursor.y) as u32;
-        (
-            vertical * screen_width as u32 + horizontal,
-            matched.position.row,
-            matched.position.column,
-        )
-    });
+    matches.sort_by_key(|matched| cursor_distance(matched, cursor, screen_width));
+}
+
+pub fn sort_pairs_by_cursor(matches: &mut [PairMatch], cursor: Point, screen_width: u16) {
+    matches.sort_by_key(|matched| cursor_distance(&matched.matched, cursor, screen_width));
+}
+
+fn cursor_distance(matched: &Match, cursor: Point, screen_width: u16) -> (u32, usize, usize) {
+    let horizontal = matched.position.x.abs_diff(cursor.x) as u32;
+    let vertical = matched.position.y.abs_diff(cursor.y) as u32;
+    (
+        vertical * screen_width as u32 + horizontal,
+        matched.position.row,
+        matched.position.column,
+    )
 }
 
 #[cfg(test)]
@@ -284,6 +352,36 @@ mod tests {
                 "query {query:?}"
             );
         }
+    }
+
+    #[test]
+    fn finds_pairs_and_applies_the_standard_preview_filter() {
+        let screen = screen("draw_line width foo:bar\n");
+        let draw = find_pair_matches(&screen, &Query::new("d").unwrap(), CaseMode::Smart);
+        assert_eq!(draw.len(), 2);
+        let draw_line = draw.iter().find(|matched| matched.group == "r").unwrap();
+        let width = draw.iter().find(|matched| matched.group == "t").unwrap();
+        assert!(draw_line.previewable);
+        assert!(!width.previewable);
+        assert_eq!(width.matched.width, 2);
+
+        let colon = find_pair_matches(&screen, &Query::new(":").unwrap(), CaseMode::Smart);
+        assert_eq!(colon.len(), 1);
+        assert!(colon[0].previewable);
+
+        let whitespace = find_pair_matches(&screen, &Query::new(" ").unwrap(), CaseMode::Smart);
+        assert!(whitespace.iter().all(|matched| !matched.previewable));
+    }
+
+    #[test]
+    fn groups_pairs_by_the_case_folded_second_grapheme() {
+        let groups = group_pair_matches(find_pair_matches(
+            &screen("aA ab Aa\n"),
+            &Query::new("a").unwrap(),
+            CaseMode::Smart,
+        ));
+        assert_eq!(groups["a"].len(), 2);
+        assert_eq!(groups["b"].len(), 1);
     }
 
     #[test]

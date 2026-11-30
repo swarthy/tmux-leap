@@ -1,6 +1,7 @@
 use std::io::{self, Write};
 
 use crossterm::{
+    SynchronizedUpdate,
     cursor::{Hide, MoveTo, Show},
     event::{
         DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEvent, KeyEventKind,
@@ -19,7 +20,10 @@ use crate::{
     Error, Result,
     labels::generate_labels,
     screen::{Line, Point, Position, Screen},
-    search::{CaseMode, Match, Query, find_matches, sort_by_cursor},
+    search::{
+        CaseMode, Match, PairMatch, Query, find_matches, find_pair_matches, group_pair_matches,
+        sort_by_cursor, sort_pairs_by_cursor,
+    },
     tmux::TmuxOptions,
 };
 
@@ -183,19 +187,113 @@ struct LabeledMatch {
     label: String,
 }
 
-pub fn run(screen: &Screen, cursor: Point, options: &UiOptions) -> Result<Option<Position>> {
+#[derive(Default)]
+struct Frame<'a> {
+    query: &'a str,
+    labels: &'a [LabeledMatch],
+    typed: &'a str,
+    message: Option<&'a str>,
+    clear: bool,
+}
+
+fn preview_labels(matches: Vec<PairMatch>, alphabet: &str) -> Result<Vec<LabeledMatch>> {
+    let mut labels = Vec::new();
+    for (_, group) in group_pair_matches(matches) {
+        let group_labels = generate_labels(group.len().saturating_sub(1), alphabet)?;
+        labels.extend(
+            group
+                .into_iter()
+                .skip(1)
+                .zip(group_labels)
+                .filter(|(matched, _)| matched.previewable)
+                .map(|(matched, label)| LabeledMatch {
+                    matched: matched.matched,
+                    label,
+                }),
+        );
+    }
+    Ok(labels)
+}
+
+fn selection_labels(matches: &[Match], alphabet: &str) -> Result<Vec<LabeledMatch>> {
+    let labels = generate_labels(matches.len().saturating_sub(1), alphabet)?;
+    Ok(matches
+        .iter()
+        .skip(1)
+        .cloned()
+        .zip(labels)
+        .map(|(matched, label)| LabeledMatch { matched, label })
+        .collect())
+}
+
+fn cursor_position(screen: &Screen, cursor: Point) -> Position {
+    let row = (cursor.y as usize).min(screen.lines.len().saturating_sub(1));
+    let column = screen.lines[row]
+        .graphemes
+        .iter()
+        .position(|grapheme| grapheme.x >= cursor.x)
+        .unwrap_or(screen.lines[row].graphemes.len());
+    Position {
+        row,
+        column,
+        x: cursor.x,
+        y: cursor.y,
+    }
+}
+
+pub fn run(
+    screen: &Screen,
+    cursor: Point,
+    options: &UiOptions,
+    mut on_autojump: impl FnMut(Position) -> Result<()>,
+) -> Result<Option<Position>> {
     const SEARCH_LENGTH: usize = 2;
+    let original_position = cursor_position(screen, cursor);
     let mut viewport = terminal::size()?;
     let mut query = String::new();
+    let mut clear = true;
 
     'search: loop {
         while query.graphemes(true).count() < SEARCH_LENGTH {
-            draw(screen, viewport, &query, &[], "", None, options)?;
+            let labels = if query.is_empty() {
+                Vec::new()
+            } else {
+                let parsed_query = Query::new(&query)?;
+                let mut matches = find_pair_matches(screen, &parsed_query, options.case_mode);
+                if matches.is_empty() {
+                    draw(
+                        screen,
+                        viewport,
+                        Frame {
+                            query: &query,
+                            message: Some("No matches"),
+                            clear,
+                            ..Default::default()
+                        },
+                        options,
+                    )?;
+                    return Ok(None);
+                }
+                sort_pairs_by_cursor(&mut matches, cursor, screen.width);
+                preview_labels(matches, &options.labels)?
+            };
+            draw(
+                screen,
+                viewport,
+                Frame {
+                    query: &query,
+                    labels: &labels,
+                    clear,
+                    ..Default::default()
+                },
+                options,
+            )?;
+            clear = false;
             match read()? {
                 Event::Key(event) if is_cancel(&event) => return Ok(None),
                 Event::Key(event) if is_press(&event) => match event.code {
                     KeyCode::Backspace => {
-                        query.pop();
+                        query.clear();
                     }
                     KeyCode::Char(character)
                         if !event.modifiers.contains(KeyModifiers::CONTROL) =>
@@ -205,7 +303,10 @@ pub fn run(screen: &Screen, cursor: Point, options: &UiOptions) -> Result<Option
                     _ => {}
                 },
                 Event::Paste(text) => query.push_str(&text),
-                Event::Resize(width, height) => viewport = (width, height),
+                Event::Resize(width, height) => {
+                    viewport = (width, height);
+                    clear = true;
+                }
                 _ => {}
             }
             truncate_to_graphemes(&mut query, SEARCH_LENGTH);
@@ -217,10 +318,12 @@ pub fn run(screen: &Screen, cursor: Point, options: &UiOptions) -> Result<Option
             draw(
                 screen,
                 viewport,
-                &query,
-                &[],
-                "",
-                Some("No matches"),
+                Frame {
+                    query: &query,
+                    message: Some("No matches"),
+                    clear,
+                    ..Default::default()
+                },
                 options,
             )?;
             return Ok(None);
@@ -229,12 +332,8 @@ pub fn run(screen: &Screen, cursor: Point, options: &UiOptions) -> Result<Option
             return Ok(Some(matches[0].position));
         }
         sort_by_cursor(&mut matches, cursor, screen.width);
-        let labels = generate_labels(matches.len(), &options.labels)?;
-        let labeled: Vec<LabeledMatch> = matches
-            .into_iter()
-            .zip(labels)
-            .map(|(matched, label)| LabeledMatch { matched, label })
-            .collect();
+        let labeled = selection_labels(&matches, &options.labels)?;
+        on_autojump(matches[0].position)?;
         let mut typed = String::new();
 
         loop {
@@ -244,16 +343,35 @@ pub fn run(screen: &Screen, cursor: Point, options: &UiOptions) -> Result<Option
                 .cloned()
                 .collect();
             let message = visible.is_empty().then_some("No such label");
-            draw(screen, viewport, &query, &visible, &typed, message, options)?;
+            draw(
+                screen,
+                viewport,
+                Frame {
+                    query: &query,
+                    labels: &visible,
+                    typed: &typed,
+                    message,
+                    clear,
+                },
+                options,
+            )?;
+            clear = false;
             match read()? {
-                Event::Key(event) if is_cancel(&event) => return Ok(None),
+                Event::Key(event) if is_cancel(&event) => {
+                    on_autojump(original_position)?;
+                    return Ok(None);
+                }
                 Event::Key(event) if is_press(&event) => match event.code {
                     KeyCode::Backspace if typed.is_empty() => {
+                        on_autojump(original_position)?;
                         query = query.graphemes(true).take(SEARCH_LENGTH - 1).collect();
                         continue 'search;
                     }
                     KeyCode::Backspace => {
                         typed.pop();
+                    }
+                    KeyCode::Enter => {
+                        return Ok(Some(matches[0].position));
                     }
                     KeyCode::Char(character)
                         if !event.modifiers.contains(KeyModifiers::CONTROL) =>
@@ -281,7 +399,10 @@ pub fn run(screen: &Screen, cursor: Point, options: &UiOptions) -> Result<Option
                         }
                     }
                 }
-                Event::Resize(width, height) => viewport = (width, height),
+                Event::Resize(width, height) => {
+                    viewport = (width, height);
+                    clear = true;
+                }
                 _ => {}
             }
         }
@@ -309,88 +430,106 @@ fn truncate_to_graphemes(input: &mut String, count: usize) {
 fn draw(
     screen: &Screen,
     viewport: (u16, u16),
-    query: impl AsRef<str>,
-    labels: &[LabeledMatch],
-    typed: &str,
-    message: Option<&str>,
+    frame: Frame<'_>,
     options: &UiOptions,
 ) -> Result<()> {
     let stdout = io::stdout();
     let mut writer = stdout.lock();
-    queue!(
-        writer,
-        ResetColor,
-        SetAttribute(Attribute::Reset),
-        Clear(ClearType::All)
-    )?;
-    let (viewport_width, viewport_height) = viewport;
-    for (row, line) in screen
-        .lines
-        .iter()
-        .enumerate()
-        .take(viewport_height as usize)
-    {
-        draw_line(&mut writer, line, row as u16, viewport_width)?;
-    }
-    for candidate in labels {
-        let matched = &candidate.matched;
-        if matched.position.y >= viewport_height {
-            continue;
+    draw_to(&mut writer, screen, viewport, frame, options)
+}
+
+fn draw_to(
+    writer: &mut impl Write,
+    screen: &Screen,
+    viewport: (u16, u16),
+    frame: Frame<'_>,
+    options: &UiOptions,
+) -> Result<()> {
+    let Frame {
+        query,
+        labels,
+        typed,
+        message,
+        clear,
+    } = frame;
+    writer.sync_update(|writer| -> Result<()> {
+        queue!(writer, ResetColor, SetAttribute(Attribute::Reset))?;
+        if clear {
+            queue!(writer, Clear(ClearType::All))?;
         }
-        let line = &screen.lines[matched.position.row];
-        options.match_style.apply(&mut writer)?;
-        for grapheme in line
-            .graphemes
+        let (viewport_width, viewport_height) = viewport;
+        for (row, line) in screen
+            .lines
             .iter()
-            .skip(matched.position.column)
-            .take(query.as_ref().graphemes(true).count())
+            .enumerate()
+            .take(viewport_height as usize)
         {
-            if grapheme.x < viewport_width {
-                queue!(
-                    writer,
-                    MoveTo(grapheme.x, matched.position.y),
-                    Print(&grapheme.text)
-                )?;
+            draw_line(writer, line, row as u16, viewport_width)?;
+        }
+        for candidate in labels {
+            let matched = &candidate.matched;
+            if matched.position.y >= viewport_height {
+                continue;
+            }
+            let line = &screen.lines[matched.position.row];
+            options.match_style.apply(writer)?;
+            for grapheme in line
+                .graphemes
+                .iter()
+                .skip(matched.position.column)
+                .take(query.graphemes(true).count())
+            {
+                if grapheme.x < viewport_width {
+                    queue!(
+                        writer,
+                        MoveTo(grapheme.x, matched.position.y),
+                        Print(&grapheme.text)
+                    )?;
+                }
             }
         }
-    }
-    for candidate in labels {
-        let remaining = candidate
-            .label
-            .strip_prefix(typed)
-            .unwrap_or(&candidate.label);
-        if remaining.is_empty() || candidate.matched.position.y >= viewport_height {
-            continue;
+        for candidate in labels {
+            let remaining = candidate
+                .label
+                .strip_prefix(typed)
+                .unwrap_or(&candidate.label);
+            if remaining.is_empty() || candidate.matched.position.y >= viewport_height {
+                continue;
+            }
+            let label_width = UnicodeWidthStr::width(remaining) as u16;
+            if label_width > viewport_width {
+                continue;
+            }
+            let x = candidate
+                .matched
+                .position
+                .x
+                .min(viewport_width - label_width);
+            options.label_style.apply(writer)?;
+            queue!(
+                writer,
+                MoveTo(x, candidate.matched.position.y),
+                Print(remaining)
+            )?;
         }
-        let label_width = UnicodeWidthStr::width(remaining) as u16;
-        if label_width > viewport_width {
-            continue;
+        if let Some(message) = message {
+            draw_status(writer, message, viewport, options.status_style)?;
+        } else if labels.is_empty() {
+            let prompt = format!("Leap: {query}");
+            draw_status(writer, &prompt, viewport, options.status_style)?;
         }
-        let x = candidate
-            .matched
-            .position
-            .x
-            .min(viewport_width - label_width);
-        options.label_style.apply(&mut writer)?;
-        queue!(
-            writer,
-            MoveTo(x, candidate.matched.position.y),
-            Print(remaining)
-        )?;
-    }
-    if let Some(message) = message {
-        draw_status(&mut writer, message, viewport, options.status_style)?;
-    } else if labels.is_empty() {
-        let prompt = format!("Leap: {}", query.as_ref());
-        draw_status(&mut writer, &prompt, viewport, options.status_style)?;
-    }
-    queue!(writer, ResetColor, SetAttribute(Attribute::Reset))?;
-    writer.flush()?;
-    Ok(())
+        queue!(writer, ResetColor, SetAttribute(Attribute::Reset))?;
+        Ok(())
+    })?
 }
 
 fn draw_line(writer: &mut impl Write, line: &Line, row: u16, width: u16) -> Result<()> {
-    queue!(writer, MoveTo(0, row))?;
+    queue!(
+        writer,
+        MoveTo(0, row),
+        ResetColor,
+        SetAttribute(Attribute::Reset)
+    )?;
     let mut x = 0_u16;
     for grapheme in &line.graphemes {
         if grapheme.x >= width {
@@ -401,12 +540,19 @@ fn draw_line(writer: &mut impl Write, line: &Line, row: u16, width: u16) -> Resu
         } else {
             grapheme.text.clone()
         };
-        queue!(writer, MoveTo(grapheme.x, row), Print(text))?;
+        queue!(
+            writer,
+            MoveTo(grapheme.x, row),
+            Print(&grapheme.ansi),
+            Print(text)
+        )?;
         x = grapheme.x.saturating_add(grapheme.width);
     }
     if x < width {
         queue!(
             writer,
+            ResetColor,
+            SetAttribute(Attribute::Reset),
             MoveTo(x, row),
             Print(" ".repeat((width - x) as usize))
         )?;
@@ -436,6 +582,98 @@ fn draw_status(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn preview(text: &str, query: &str) -> Vec<LabeledMatch> {
+        let screen = Screen::from_capture(text, 80, 1);
+        let mut matches = find_pair_matches(&screen, &Query::new(query).unwrap(), CaseMode::Smart);
+        sort_pairs_by_cursor(&mut matches, Point::default(), screen.width);
+        preview_labels(matches, "abc").unwrap()
+    }
+
+    #[test]
+    fn preview_leaves_single_group_targets_unlabeled() {
+        assert!(preview("grapheme", "g").is_empty());
+        assert!(preview("draw_line width", "d").is_empty());
+    }
+
+    #[test]
+    fn preview_assigns_labels_independently_within_second_character_groups() {
+        let labels = preview("da da db db", "d");
+        let positions: Vec<(usize, &str)> = labels
+            .iter()
+            .map(|candidate| (candidate.matched.position.column, candidate.label.as_str()))
+            .collect();
+        assert_eq!(positions, [(3, "a"), (9, "a")]);
+    }
+
+    #[test]
+    fn full_query_shows_non_previewable_targets_and_skips_the_autojump_target() {
+        let screen = Screen::from_capture("dt draw_line width dt", 80, 1);
+        let mut matches = find_matches(&screen, &Query::new("dt").unwrap(), CaseMode::Smart);
+        sort_by_cursor(&mut matches, Point::default(), screen.width);
+        let labels = selection_labels(&matches, "abc").unwrap();
+
+        assert_eq!(matches.len(), 3);
+        assert_eq!(matches[0].position.column, 0);
+        let positions: Vec<(usize, &str)> = labels
+            .iter()
+            .map(|candidate| (candidate.matched.position.column, candidate.label.as_str()))
+            .collect();
+        assert_eq!(positions, [(15, "a"), (19, "b")]);
+    }
+
+    #[test]
+    fn cursor_position_preserves_grapheme_coordinates_for_autojump_restore() {
+        let screen = Screen::from_capture("a中b\n\n", 80, 2);
+        assert_eq!(
+            cursor_position(&screen, Point { x: 3, y: 0 }),
+            Position {
+                row: 0,
+                column: 2,
+                x: 3,
+                y: 0,
+            }
+        );
+        assert_eq!(cursor_position(&screen, Point { x: 0, y: 1 }).column, 0);
+    }
+
+    #[test]
+    fn redraws_atomically_without_clearing_regular_frames() {
+        let screen = Screen::from_capture("alpha\n", 20, 2);
+        let options = UiOptions {
+            labels: String::new(),
+            case_mode: CaseMode::Smart,
+            label_style: Style::default(),
+            match_style: Style::default(),
+            status_style: Style::default(),
+        };
+        let render = |clear| {
+            let mut output = Vec::new();
+            draw_to(
+                &mut output,
+                &screen,
+                (20, 2),
+                Frame {
+                    query: "a",
+                    clear,
+                    ..Default::default()
+                },
+                &options,
+            )
+            .unwrap();
+            String::from_utf8(output).unwrap()
+        };
+
+        let initial = render(true);
+        assert!(initial.contains("\u{1b}[2J"));
+        assert!(initial.contains("\u{1b}[?2026h"));
+        assert!(initial.contains("\u{1b}[?2026l"));
+
+        let redraw = render(false);
+        assert!(!redraw.contains("\u{1b}[2J"));
+        assert!(redraw.contains("\u{1b}[?2026h"));
+        assert!(redraw.contains("\u{1b}[?2026l"));
+    }
 
     #[test]
     fn truncates_pasted_input_by_grapheme() {
