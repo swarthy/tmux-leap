@@ -23,7 +23,11 @@ fn parse_arguments() -> Result<Arguments> {
                 );
             }
             "-h" | "--help" => {
-                println!("Usage: tmux-leap --pane PANE_ID");
+                println!("Usage: tmux-leap --pane PANE_ID\n       tmux-leap --version");
+                std::process::exit(0);
+            }
+            "-V" | "--version" => {
+                println!("tmux-leap {}", env!("CARGO_PKG_VERSION"));
                 std::process::exit(0);
             }
             _ => return Err(Error::new(format!("unknown argument {argument:?}"))),

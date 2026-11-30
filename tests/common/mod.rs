@@ -20,6 +20,34 @@ pub fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+pub fn release_archive(version: &str, binary: &str) -> TempDir {
+    let directory = tempfile::tempdir().expect("create release directory");
+    let release = directory.path().join(format!("v{version}"));
+    let staging = directory.path().join("staging");
+    std::fs::create_dir_all(&release).unwrap();
+    std::fs::create_dir(&staging).unwrap();
+    std::fs::copy(binary, staging.join("tmux-leap")).unwrap();
+
+    let archive = format!("tmux-leap-v{version}-x86_64-unknown-linux-gnu.tar.gz");
+    let status = Command::new("tar")
+        .arg("-czf")
+        .arg(release.join(&archive))
+        .arg("-C")
+        .arg(&staging)
+        .arg("tmux-leap")
+        .status()
+        .expect("create release archive");
+    assert!(status.success());
+    let checksum = Command::new("sha256sum")
+        .arg(&archive)
+        .current_dir(&release)
+        .output()
+        .expect("checksum release archive");
+    assert!(checksum.status.success());
+    std::fs::write(release.join(format!("{archive}.sha256")), checksum.stdout).unwrap();
+    directory
+}
+
 pub struct TmuxServer {
     pub socket: String,
     pub directory: TempDir,

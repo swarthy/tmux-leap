@@ -17,7 +17,6 @@ On tmux 3.2, resizing the attached terminal cancels an active Leap popup because
 
 ```sh
 git clone https://github.com/swarthy/tmux-leap.git ~/.tmux/plugins/tmux-leap
-cargo build --release --manifest-path ~/.tmux/plugins/tmux-leap/Cargo.toml
 ```
 
 Add this to `.tmux.conf` and reload it:
@@ -34,13 +33,9 @@ Add the plugin to `.tmux.conf`:
 set -g @plugin 'swarthy/tmux-leap'
 ```
 
-Install it with `prefix + I`, then build the binary:
+Install it with `prefix + I` and reload `.tmux.conf`.
 
-```sh
-cargo build --release --manifest-path ~/.tmux/plugins/tmux-leap/Cargo.toml
-```
-
-Reload `.tmux.conf` after the build.
+On the first search, the setup wizard offers to download a prebuilt binary or build it from source. Prebuilt binaries are available for Linux x86_64 with glibc; building from source requires Rust and Cargo. The wizard also appears when an update leaves an incompatible or outdated binary. To run the installer explicitly, use `scripts/install.sh` from the plugin directory.
 
 ## Usage
 
@@ -93,6 +88,12 @@ cargo build --release --locked
 ```
 
 Unit tests cover search, labels, terminal cells and cursor commands. Integration tests use isolated tmux servers; interactive tests attach real tmux clients through PTYs. Set `TMUX_BIN` to test another tmux executable. Tests never use the user's default tmux server or an external clipboard.
+
+## Releases
+
+Release-plz tracks changes on `main` and opens a release PR with the next version and changelog. Use [Conventional Commits](https://www.conventionalcommits.org/) such as `feat: ...` and `fix: ...` to determine the version bump.
+
+Merging the release PR creates a `vX.Y.Z` tag and GitHub Release. The release workflow builds a Linux x86_64 binary and attaches it with a SHA-256 checksum. The project is not published to crates.io.
 
 ## License
 

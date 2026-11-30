@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  release-plz-release:
+    name: Release-plz release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - &checkout
+        name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &install-rust
+        name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run release-plz
+        id: release-plz
+        uses: release-plz/action@v0.5
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build release binary
+        if: steps.release-plz.outputs.releases_created == 'true'
+        run: cargo build --release --locked
+      - name: Package release binary
+        if: steps.release-plz.outputs.releases_created == 'true'
+        env:
+          RELEASES: ${{ steps.release-plz.outputs.releases }}
+        run: |
+          set -euo pipefail
+
+          release_tag="$(jq -er '.[0].tag' <<< "$RELEASES")"
+          archive="tmux-leap-${release_tag}-x86_64-unknown-linux-gnu.tar.gz"
+
+          mkdir -p dist
+          cp target/release/tmux-leap dist/
+          cp LICENSE README.md tmux-leap.tmux Cargo.toml Cargo.lock dist/
+          cp -R scripts src dist/
+          strip dist/tmux-leap
+          tar -C dist -czf "$archive" \
+            tmux-leap LICENSE README.md tmux-leap.tmux Cargo.toml Cargo.lock scripts src
+          sha256sum "$archive" > "${archive}.sha256"
+
+          echo "RELEASE_TAG=$release_tag" >> "$GITHUB_ENV"
+          echo "ARCHIVE=$archive" >> "$GITHUB_ENV"
+      - name: Upload release assets
+        if: steps.release-plz.outputs.releases_created == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "$RELEASE_TAG" "$ARCHIVE" "${ARCHIVE}.sha256"
+
+  release-plz-pr:
+    name: Release-plz PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: release-plz-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - *checkout
+      - *install-rust
+      - name: Run release-plz
+        uses: release-plz/action@v0.5
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

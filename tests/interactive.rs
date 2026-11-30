@@ -23,6 +23,15 @@ struct AttachedSession {
 
 impl AttachedSession {
     fn spawn(content: &str, marker: &str) -> Self {
+        Self::spawn_with_options(content, marker, env!("CARGO_BIN_EXE_tmux-leap"), None)
+    }
+
+    fn spawn_with_options(
+        content: &str,
+        marker: &str,
+        binary: &str,
+        release_base_url: Option<&str>,
+    ) -> Self {
         let server = TmuxServer::new();
         let config = server.directory.path().join("tmux.conf");
         let plugin = format!("{}/tmux-leap.tmux", env!("CARGO_MANIFEST_DIR"));
@@ -60,8 +69,11 @@ impl AttachedSession {
         ]);
         command.env("TERM", "xterm-256color");
         command.env("TMUX", "");
-        command.env("TMUX_LEAP_BIN", env!("CARGO_BIN_EXE_tmux-leap"));
+        command.env("TMUX_LEAP_BIN", binary);
         command.env("TMUX_LEAP_TMUX_BIN", tmux_binary());
+        if let Some(release_base_url) = release_base_url {
+            command.env("TMUX_LEAP_RELEASE_BASE_URL", release_base_url);
+        }
         let child = pty.slave.spawn_command(command).unwrap();
         drop(pty.slave);
 
@@ -466,4 +478,91 @@ fn popup_works_in_split_and_zoomed_panes_with_status_line() {
     session.send("zz");
     session.wait_for_cursor(6, 1);
     assert_eq!(session.server.text_under_cursor(&session.pane), "zz target");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn setup_wizard_downloads_a_prebuilt_binary() {
+    let releases = common::release_archive("0.1.0", env!("CARGO_BIN_EXE_tmux-leap"));
+    let installation = tempfile::tempdir().unwrap();
+    let binary = installation.path().join("bin/tmux-leap");
+    let release_base_url = format!("file://{}", releases.path().display());
+    let mut session = AttachedSession::spawn_with_options(
+        "download target\n",
+        "download target",
+        binary.to_str().unwrap(),
+        Some(&release_base_url),
+    );
+    session.server.copy_mode(&session.pane);
+    session.clear_output();
+    session.send("s");
+    session.wait_for_output("tmux-leap 0.1.0 setup");
+
+    session.send("d");
+    session.wait_for_output("Leap:");
+
+    let version = std::process::Command::new(&binary)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(version.status.success());
+    assert_eq!(version.stdout, b"tmux-leap 0.1.0\n");
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn setup_wizard_replaces_an_outdated_binary() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let releases = common::release_archive("0.1.0", env!("CARGO_BIN_EXE_tmux-leap"));
+    let installation = tempfile::tempdir().unwrap();
+    let binary = installation.path().join("bin/tmux-leap");
+    std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    std::fs::write(&binary, "#!/bin/sh\nprintf 'tmux-leap 0.0.1\\n'\n").unwrap();
+    std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let release_base_url = format!("file://{}", releases.path().display());
+    let mut session = AttachedSession::spawn_with_options(
+        "update target\n",
+        "update target",
+        binary.to_str().unwrap(),
+        Some(&release_base_url),
+    );
+    session.server.copy_mode(&session.pane);
+    session.clear_output();
+    session.send("s");
+    session.wait_for_output("Installed: tmux-leap 0.0.1");
+
+    session.send("d");
+    session.wait_for_output("Leap:");
+
+    let version = std::process::Command::new(&binary)
+        .arg("--version")
+        .output()
+        .unwrap();
+    assert!(version.status.success());
+    assert_eq!(version.stdout, b"tmux-leap 0.1.0\n");
+}
+
+#[test]
+fn setup_wizard_can_be_cancelled() {
+    let installation = tempfile::tempdir().unwrap();
+    let binary = installation.path().join("bin/tmux-leap");
+    let mut session = AttachedSession::spawn_with_options(
+        "cancel target\n",
+        "cancel target",
+        binary.to_str().unwrap(),
+        None,
+    );
+    session.server.copy_mode(&session.pane);
+    session.clear_output();
+    session.send("s");
+    session.wait_for_output("tmux-leap 0.1.0 setup");
+
+    session.clear_output();
+    session.send("q");
+    session.wait_for_output("cancel target");
+
+    assert!(!binary.exists());
+    assert_ne!(session.cursor().3, 0);
+    session.assert_single_pane();
 }
